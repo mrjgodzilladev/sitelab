@@ -9,17 +9,20 @@ jobs:
       matrix:
         node: [24, 26]
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@3259c6206f993105e3a61b142c2d97bf4b9ef83d # v7.1.0
         with:
           python-version: '3.13'
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: uv sync --locked
       - run: uv run --locked ruff check .
+      - run: uv run --locked mypy
       - run: uv run --locked pytest
       - run: uv export --locked --no-dev --no-hashes --no-emit-project -o /tmp/sitelab-requirements.txt
       - run: uv run --locked pip-audit --disable-pip --no-deps -r /tmp/sitelab-requirements.txt

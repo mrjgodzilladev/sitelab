@@ -217,3 +217,142 @@ def test_resolution_is_repeated_for_redirects_and_fails_closed(monkeypatch):
         assert looked_up == ["example.com", "example.com"]
 
     asyncio.run(check())
+
+
+def test_tls_handshake_over_isolated_socket_pair(tmp_path, monkeypatch):
+    """Use real TLS and h11 over a connected Unix pair with no listening port."""
+    import shutil
+    import subprocess
+
+    openssl = shutil.which("openssl")
+    if not openssl:
+        pytest.skip("OpenSSL necessário para gerar o certificado descartável.")
+    certificate = tmp_path / "fixture.pem"
+    private_key = tmp_path / "fixture.key"
+    subprocess.run(
+        [
+            openssl,
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=fixture.example",
+            "-addext",
+            "subjectAltName=DNS:fixture.example",
+            "-out",
+            str(certificate),
+            "-keyout",
+            str(private_key),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=10,
+    )
+    trusted = ssl.create_default_context(cafile=str(certificate))
+    monkeypatch.setattr(fetcher, "TLS", trusted)
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(certificate, private_key)
+    names = []
+    server_context.sni_callback = lambda _socket, name, _context: names.append(name)
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        requests = []
+
+        async def serve(reader, writer):
+            try:
+                requests.append(await reader.readuntil(b"\r\n\r\n"))
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK")
+                await writer.drain()
+            finally:
+                writer.close()
+
+        async def resolve_fixture(host, port):
+            assert host in {"fixture.example", "different.example"}
+            assert port == 443
+            return socket.AF_INET, "93.184.216.34"
+
+        async def connect_fixture(
+            address, port, *, family, flags, ssl, server_hostname
+        ):
+            assert (address, port, family, flags) == (
+                "93.184.216.34",
+                443,
+                socket.AF_INET,
+                socket.AI_NUMERICHOST,
+            )
+            client, server = socket.socketpair()
+            with client, server:
+                accepted = asyncio.create_task(
+                    loop.connect_accepted_socket(
+                        lambda: asyncio.StreamReaderProtocol(
+                            asyncio.StreamReader(), serve
+                        ),
+                        server.dup(),
+                        ssl=server_context,
+                    )
+                )
+                try:
+                    streams = await asyncio.open_connection(
+                        sock=client.dup(),
+                        ssl=ssl,
+                        server_hostname=server_hostname,
+                    )
+                    await accepted
+                    return streams
+                except ssl_module.SSLCertVerificationError:
+                    client.close()
+                    await asyncio.gather(accepted, return_exceptions=True)
+                    raise
+
+        ssl_module = ssl
+        async with asyncio.timeout(5):
+            result = await request(
+                "https://fixture.example/", resolve_fixture, connect_fixture
+            )
+            assert result.body == b"OK"
+            assert b"host: fixture.example\r\n" in requests[0]
+            with pytest.raises(ssl.SSLCertVerificationError):
+                await request(
+                    "https://different.example/", resolve_fixture, connect_fixture
+                )
+            assert names == ["fixture.example", "different.example"]
+            assert len(requests) == 1
+
+    asyncio.run(exercise())
+
+
+def test_validated_dns_ip_is_used_and_writer_closes_on_cancel(monkeypatch):
+    async def scenario():
+        queries = 0
+        opened = asyncio.Event()
+        writer = Writer()
+
+        async def dns(host, port, **_kwargs):
+            nonlocal queries
+            assert (host, port) == ("cancel.example", 443)
+            queries += 1
+            address = "93.184.216.34" if queries == 1 else "192.0.2.1"
+            return [(socket.AF_INET, socket.SOCK_STREAM, 0, "", (address, port))]
+
+        async def connect(address, port, **kwargs):
+            assert (address, port) == ("93.184.216.34", 443)
+            assert kwargs["flags"] == socket.AI_NUMERICHOST
+            assert kwargs["server_hostname"] == "cancel.example"
+            opened.set()
+            return asyncio.StreamReader(), writer
+
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", dns)
+        task = asyncio.create_task(request("https://cancel.example/", connect=connect))
+        await asyncio.wait_for(opened.wait(), 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert writer.closed
+        assert queries == 1
+
+    asyncio.run(scenario())

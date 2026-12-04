@@ -52,7 +52,7 @@ def import_report(data, target):
         score = mapping(data["categories"].get(key)).get("score")
         if number(score, 0, 1):
             metrics[key] = {"value": round(score * 100, 2), "unit": "pontos"}
-    opportunities = []
+    opportunities: list[dict] = []
     for key, raw in data["audits"].items():
         audit = mapping(raw)
         if key in METRICS:

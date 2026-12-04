@@ -2,6 +2,8 @@
 
 import json
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+from hashlib import sha256
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -45,8 +47,52 @@ def display_url(url):
     return url.split("?", 1)[0].split("#", 1)[0]
 
 
+def evidence_kind(state: str) -> str:
+    if state in {UNCHECKED, NA}:
+        return "indisponível"
+    if state == REVIEW:
+        return "interpretação pendente"
+    return "observação"
+
+
+def element_excerpt(tag) -> str:
+    """Reconstruct a structural fragment with only fixed attribute names."""
+    attributes = (
+        "id",
+        "name",
+        "src",
+        "href",
+        "alt",
+        "aria-label",
+        "aria-labelledby",
+        "type",
+    )
+    rendered = "".join(
+        f' {name}="[presente]"' for name in attributes if tag.has_attr(name)
+    )
+    # Callers provide only img, input, select, textarea, a and button.
+    child = f"<{tag.name}{rendered}>"
+    parent = tag.parent
+    if parent and parent.name in {
+        "main",
+        "form",
+        "nav",
+        "header",
+        "footer",
+        "section",
+        "article",
+        "label",
+        "figure",
+        "div",
+    }:
+        return f"<{parent.name}> {child}"
+    return child
+
+
 def analyze(doc: Document) -> dict:
+    collected_at = datetime.now(UTC).isoformat()
     findings = []
+    element_checks = []
 
     def add(
         rule,
@@ -58,6 +104,8 @@ def analyze(doc: Document) -> dict:
         client,
         resource="documento",
         limitation="Verificação estática do documento HTTP recebido.",
+        identity=None,
+        excerpt=None,
     ):
         findings.append(
             Finding(
@@ -71,6 +119,15 @@ def analyze(doc: Document) -> dict:
                 resource,
                 limitation,
             ).to_dict()
+            | {
+                "version": 1,
+                "url": display_url(doc.url),
+                "source": "HTML estático" if not rule.startswith("http.") else "HTTP",
+                "confidence": "moderada" if state == REVIEW else "alta",
+                "identity": identity,
+                "excerpt": excerpt,
+                "evidence_kind": evidence_kind(state),
+            }
         )
 
     add(
@@ -167,6 +224,8 @@ def analyze(doc: Document) -> dict:
     content_type = doc.header("content-type").split(";", 1)[0].strip().lower()
     metadata = {
         "final_url": display_url(doc.url),
+        "analyzed_at": collected_at,
+        "analyzer_version": 2,
         "status": doc.status,
         "content_type": content_type[:120],
         "wire_bytes": doc.wire_bytes,
@@ -174,7 +233,7 @@ def analyze(doc: Document) -> dict:
         "elapsed_ms": doc.elapsed_ms,
         "redirects": [[status, display_url(url)] for status, url in doc.redirects],
     }
-    resources = []
+    resources: list[dict[str, str | bool]] = []
     if content_type not in {"text/html", "application/xhtml+xml"} or not doc.body:
         for category in ("SEO", "Acessibilidade", "Recursos"):
             add(
@@ -196,6 +255,7 @@ def analyze(doc: Document) -> dict:
     soup = BeautifulSoup(doc.body, "html.parser")
     title = soup.title.get_text(" ", strip=True) if soup.title else ""
     lang = str(soup.html.get("lang", "")).strip() if soup.html else ""
+    metadata["title"] = title[:300]
     add(
         "seo.title",
         "SEO",
@@ -221,6 +281,19 @@ def analyze(doc: Document) -> dict:
         for tag in soup.find_all("meta")
     }
     canonical = soup.find("link", rel="canonical")
+    metadata.update(
+        description=meta.get("description", "")[:600],
+        canonical=display_url(str(canonical.get("href", "")))[:600]
+        if canonical
+        else "",
+        robots=meta.get("robots", "")[:300],
+        x_robots_tag=doc.header("x-robots-tag")[:300],
+    )
+    visible_text = " ".join(
+        part.strip() for part in soup.stripped_strings if part.strip()
+    )
+    if len(visible_text) >= 100:
+        metadata["content_fingerprint"] = sha256(visible_text.encode()).hexdigest()
     for key, label, value in (
         ("description", "Descrição", meta.get("description", "")),
         (
@@ -259,6 +332,17 @@ def analyze(doc: Document) -> dict:
         "Revise a ordem dos títulos conforme a estrutura do conteúdo.",
         "Títulos bem organizados facilitam a navegação pelo conteúdo.",
     )
+    mains = len(soup.select('main, [role="main"]'))
+    add(
+        "a11y.landmarks",
+        "Acessibilidade",
+        APPROVED if mains == 1 else REVIEW,
+        "Região principal",
+        f"{mains} elemento(s) main ou role=main",
+        "Revise se a região principal identifica o conteúdo central durante a navegação.",
+        "Uma região principal ajuda a localizar o conteúdo.",
+        limitation="Contagem no HTML. Visibilidade e árvore de acessibilidade requerem revisão renderizada.",
+    )
     blocks = soup.find_all("script", type="application/ld+json")
     errors = 0
     for item in blocks[:50]:
@@ -282,7 +366,7 @@ def analyze(doc: Document) -> dict:
         "Valide a sintaxe JSON e revise o vocabulário e contexto.",
         "Dados estruturados descrevem partes da página para serviços que os interpretam.",
     )
-    for rule, tag, issues, recommendation, client in (
+    for rule, element_label, issues, recommendation, client in (
         (
             "alt",
             "img",
@@ -328,28 +412,62 @@ def analyze(doc: Document) -> dict:
             recommendation,
             client,
         )
-        for index, item in enumerate(issues[:12], 1):
-            locator = (
-                f"{item.name}#{item['id']}"
-                if item.get("id")
-                else f"{item.name}[{index}]"
-            )
+        candidates = {
+            "alt": soup.find_all("img"),
+            "fields": [
+                item
+                for item in soup.find_all(["input", "textarea", "select"])
+                if str(item.get("type", "")).lower()
+                not in {"hidden", "submit", "button", "reset", "image"}
+            ],
+            "controls": [
+                item
+                for item in soup.find_all(["a", "button"])
+                if item.name != "a" or item.has_attr("href")
+            ],
+        }[rule]
+        flagged = {id(item) for item in issues}
+        observations = [(item, stable_identity(item)) for item in candidates]
+        counts: dict[str | None, int] = {}
+        for _, identity in observations:
+            counts[identity] = counts.get(identity, 0) + 1
+        for item, identity in observations[:80]:
+            if identity and counts[identity] == 1:
+                element_checks.append(
+                    {
+                        "rule": f"a11y.{rule}.element",
+                        "category": "Acessibilidade",
+                        "identity": identity,
+                        "version": 1,
+                        "url": display_url(doc.url),
+                        "state": (ISSUE if rule == "alt" else REVIEW)
+                        if id(item) in flagged
+                        else APPROVED,
+                    }
+                )
+        for item in issues[:12]:
+            identity = stable_identity(item)
+            unique = identity if identity and counts[identity] == 1 else None
+            locator = f"{item.name} · referência {unique[:12]}" if unique else item.name
             add(
                 f"a11y.{rule}.element",
                 "Acessibilidade",
                 ISSUE if rule == "alt" else REVIEW,
-                f"Revisar {tag}",
+                f"Revisar {element_label}",
                 locator,
                 recommendation,
                 client,
                 locator[:150],
+                identity=unique,
+                excerpt=element_excerpt(item),
             )
 
     base_tag = soup.find("base", href=True)
     base = doc.url
-    if base_tag:
+    href = base_tag.get("href") if base_tag else None
+    if isinstance(href, str):
         try:
-            base = normalize(urljoin(doc.url, base_tag["href"]))
+            base = normalize(urljoin(doc.url, href))
         except ValueError:
             # An invalid base leaves the document URL as the reference point.
             pass
@@ -366,7 +484,7 @@ def analyze(doc: Document) -> dict:
             actual = normalize(urljoin(base, value))
         except ValueError:
             continue
-        rel = tag.get("rel", [])
+        rel = tag.get("rel") or ()
         kind = (
             "Link"
             if tag.name == "a"
@@ -383,9 +501,9 @@ def analyze(doc: Document) -> dict:
             else "Referência"
         )
         safe = display_url(actual)
-        key = (kind, safe)
-        if key not in seen:
-            seen.add(key)
+        resource_key = (kind, safe, bool(urlsplit(actual).query))
+        if resource_key not in seen:
+            seen.add(resource_key)
             resources.append(
                 {
                     "url": safe,
@@ -396,6 +514,7 @@ def analyze(doc: Document) -> dict:
                 }
             )
         if len(resources) >= 200:
+            metadata["resources_truncated"] = True
             break
     add(
         "resources.inventory",
@@ -411,7 +530,31 @@ def analyze(doc: Document) -> dict:
         "findings": findings,
         "resources": resources,
         "partial": not 200 <= doc.status < 300,
+        "element_checks": element_checks,
     }
+
+
+def stable_identity(tag) -> str | None:
+    if tag.get("id"):
+        basis = [tag.name, "id", str(tag["id"])]
+    else:
+        attributes = [
+            (
+                key,
+                display_url(str(tag[key])) if key in {"src", "href"} else str(tag[key]),
+            )
+            for key in ("src", "href", "name", "type")
+            if tag.get(key)
+        ]
+        if not any(key != "type" for key, _ in attributes):
+            return None
+        context = [
+            (parent.name, str(parent.get("id", "")))
+            for parent in tag.parents
+            if parent.name not in {"[document]", "html", "body"}
+        ][:12]
+        basis = [tag.name, attributes, context]
+    return sha256(json.dumps(basis, ensure_ascii=True).encode()).hexdigest()
 
 
 def named(tag, soup, labels=False):

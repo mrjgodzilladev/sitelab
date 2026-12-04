@@ -20,7 +20,9 @@ Os estados são **Aprovado**, **Problema observado**, **Requer revisão**, **Nã
 
 A opção de referências segue somente a origem final, em sequência, com até três segundos por verificação. Respostas 404/410 de links indicam ausência observada naquela coleta. 403, 429 e demais respostas fora de sucesso pedem revisão. A verificação de robots e sitemap consulta os caminhos convencionais e registra o status HTTP. Não interpreta regras ou valida o XML.
 
-A comparação usa regra, categoria e recurso. Elementos sem ID usam índices dos elementos sinalizados, que podem mudar quando a estrutura da página muda. Descobertas sem correspondência ficam entre verificações ausentes. Parâmetros de consulta são removidos dos registros e desabilitam comparação e vínculo de Lighthouse para evitar associação ambígua.
+A Evolução usa a página de descoberta, a URL observada, a regra, a categoria e a identidade do recurso. Nos elementos, usa um ID único ou atributos relevantes com contexto estrutural. Correspondências ambíguas, observações ausentes e versões incompatíveis podem impedir a conclusão de correção. Parâmetros de consulta são removidos dos registros e impedem comparação e vínculo de Lighthouse em auditorias avulsas.
+
+O rastreamento de projetos consulta robots.txt, aplica política conservadora e coleta em sequência na origem e sob o caminho autorizado. Descoberta, observação efetiva e estados parciais são distintos. Os grupos de duplicação comparam hash de texto observado e precisam de revisão antes de qualquer decisão editorial.
 
 O Lighthouse é uma fonte de laboratório. Os escores e números são os importados. Deltas dependem da versão, ambiente e condições reconhecidas, e descrevem a diferença observada entre execuções. Para dados de campo e uma avaliação humana de acessibilidade, consulte as fontes e revise fluxos reais.
 

@@ -1,4 +1,4 @@
-export const active = ['Aguardando', 'Validando destino', 'Coletando dados', 'Analisando']
+export const active = ['Aguardando', 'Validando destino', 'Coletando dados', 'Analisando', 'Finalizando']
 
 export interface Finding {
   rule: string
@@ -11,6 +11,13 @@ export interface Finding {
   recommendation: string
   client: string
   limitation: string
+  url?: string
+  source?: string
+  version?: number
+  confidence?: string
+  comparison_reason?: string
+  excerpt?: string | null
+  evidence_kind?: string
 }
 
 export interface Metric {
@@ -21,13 +28,19 @@ export interface Metric {
 export interface Result {
   metadata: {
     final_url: string
-    status: number
+    status: number | null
+    title?: string
+    analyzed_at?: string
+    analyzer_version?: number
     content_type: string
-    wire_bytes: number
-    body_bytes: number
+    wire_bytes: number | null
+    body_bytes: number | null
     elapsed_ms: number | null
     redirects: [number, string][]
   }
+  pages?: {url:string; depth:number; parent:string | null; error:string | null; result:Result | null}[]
+  limits?: string[]
+  duplicate_groups?: string[][]
   findings: Finding[]
   resources: {url: string; kind: string; same_origin: boolean; state: string; http_status?: number}[]
   lighthouse?: {
@@ -49,6 +62,8 @@ export interface Audit {
   demo: boolean
   error: string | null
   result?: Result
+  project_id?: string | null
+  progress?: {pages:number; queued:number}
 }
 
 export interface Comparison {
@@ -59,6 +74,8 @@ export interface Comparison {
   new: Finding[]
   persistent: Finding[]
   missing: Finding[]
+  changed: Finding[]
+  regressed: Finding[]
 }
 
 export function filterFindings(findings: Finding[], category: string, status: string) {
@@ -88,4 +105,49 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   if (response.status === 204) return undefined as T
   if (response.headers.has('Content-Disposition')) return await response.blob() as T
   return response.json()
+}
+
+export interface Project {
+  id: string
+  name: string
+  url: string
+  objectives: string
+  notes: string
+  max_pages: number
+  max_depth: number
+  archived: boolean
+  client_id: string | null
+}
+
+export interface Task {
+  id: string
+  audit_id: string
+  verification?: {verified: boolean; audit_id: string}
+  page: string
+  finding: Finding
+  status: 'Planejado' | 'Em andamento' | 'Aguardando verificação'
+  priority: 'Alta' | 'Média' | 'Baixa'
+  notes: string
+  impact: string
+  effort: string
+  checklist?: {source:boolean; implementation:boolean; tests:boolean}
+}
+
+export function downloadFile(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+export interface Client {
+  id: string
+  name: string
+  website: string
+  notes: string
+  archived?: boolean
+  next_action: string
+  status: string
 }

@@ -74,7 +74,14 @@ async def resolve(host: str, port: int) -> tuple[int, str]:
     records = await asyncio.get_running_loop().getaddrinfo(
         host, port, type=socket.SOCK_STREAM
     )
-    if not records or any(not public_ip(record[4][0]) for record in records):
-        raise DestinationError("O destino resolve para um endereço de rede proibido.")
-    family, _, _, _, address = records[0]
-    return family, address[0]
+    if not records:
+        raise DestinationError("O destino não possui endereços IP.")
+    addresses: list[tuple[int, str]] = []
+    for family, _, _, _, sockaddr in records:
+        address = sockaddr[0]
+        if not isinstance(address, str) or not public_ip(address):
+            raise DestinationError(
+                "O destino resolve para um endereço de rede proibido."
+            )
+        addresses.append((family, address))
+    return addresses[0]
