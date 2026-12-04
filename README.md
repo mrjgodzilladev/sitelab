@@ -1,8 +1,12 @@
-# SiteLab
+# SiteLab 2 · Web Intelligence Studio
 
-O SiteLab é uma bancada local de inspeção técnica de websites. Digite o endereço de uma página autorizada, acompanhe a coleta e abra as evidências das verificações de SEO, acessibilidade e configuração HTTP. O histórico permite revisar duas inspeções da mesma página e gerar relatórios para desenvolvedores ou clientes.
+O SiteLab organiza a evolução técnica de websites autorizados em um workspace local. Crie um projeto, rastreie páginas, consulte evidências, planeje correções no seu repositório, repita a auditoria e exporte o relatório de evolução. A inspeção avulsa e a demonstração fictícia continuam disponíveis.
 
-A demonstração inspeciona o HTML de um ateliê fictício sem acessar a rede. A versão revisada da demonstração inclui texto alternativo na imagem e permite conferir a alteração na comparação.
+Consulte o [estado da implementação](docs/IMPLEMENTATION-STATUS.md), a [comparação com a V1](docs/v1-v2.md) e a [revisão de segurança](SECURITY.md).
+
+## Limites da primeira entrega
+
+O aplicativo oferece auditoria HTTP estática, com até 100 páginas por projeto e cobertura explícita. Ele importa JSON do Lighthouse, e a execução renderizada local ou externa exige isolamento adicional. Consulte o [parecer da primeira entrega](docs/release-readiness.md) para a matriz, as verificações e as limitações.
 
 ## Instalação no CachyOS
 
@@ -18,7 +22,7 @@ chromium --version
 git --version
 ```
 
-Se precisar dos pacotes Python e uv, `sudo pacman -Syu --needed python uv` atualiza o sistema e instala os pacotes em falta. Execute esse comando apenas se quiser fazer a atualização. Se o Python 3.13 não estiver disponível ao uv, `uv python install 3.13` instala uma cópia isolada no espaço do usuário. O SiteLab usa Python 3.13 em uma `.venv` de projeto e Node 24 ou 26.
+Use Python 3.13 em uma `.venv` de projeto e Node 24 ou 26. `uv python install 3.13` instala o interpretador na área do usuário quando necessário.
 
 Execute estes comandos na raiz do **SiteLab**, onde estão os dois lockfiles.
 
@@ -30,6 +34,14 @@ env PYTHONPATH=backend uv run --locked python -m sitelab.main
 ```
 
 Abra [127.0.0.1:8765](http://127.0.0.1:8765). Para alterar a porta, acrescente `SITELAB_PORT=8767` ao comando `env` e acesse a mesma porta pelo navegador. A API e o frontend usam a mesma origem. Encerre com Ctrl+C.
+
+## Ciclo de um projeto
+
+1. Em **Projetos → Novo projeto**, informe o endereço autorizado e revise os limites. O caminho inicial restringe o rastreamento àquela parte da origem.
+2. Confirme a autorização e inicie a sessão. Use **Website Explorer** para ver o mapa de descoberta e **Evidências** para examinar uma página.
+3. Envie uma observação ao **Plano** e exporte o Markdown ou copie o prompt. Faça a correção no ambiente autorizado.
+4. Execute outra sessão no mesmo escopo. No Plano, verifique a tarefa contra a sessão posterior. Na aba **Evolução**, compare as duas sessões e prepare o relatório.
+5. Exporte em HTML, Markdown ou JSON. Abra o HTML e use a impressão do navegador para salvar em PDF.
 
 ## Auditorias e relatórios
 
@@ -46,6 +58,7 @@ As verificações analisam a resposta HTTP recebida. Links e imagens podem mudar
 ```fish
 uv run --locked pytest
 uv run --locked ruff check .
+uv run --locked mypy
 npm --prefix frontend run check
 npm --prefix frontend test
 npm --prefix frontend run build
@@ -57,7 +70,7 @@ env CHROMIUM_BIN=/usr/bin/chromium E2E_SCREENSHOTS=1 npm --prefix frontend run e
 
 Os testes E2E usam uma API local separada em 127.0.0.1:8766, armazenamento temporário e transporte de fixtures. `CHROMIUM_BIN` permite selecionar o Chromium do CachyOS. Quando omitido, o Playwright usa o navegador instalado por `npm --prefix frontend exec -- playwright install chromium`. `E2E_SCREENSHOTS=1` gera capturas fictícias em `docs/screenshots`. O navegador precisa permitir seu sandbox e o ambiente precisa permitir conexões locais.
 
-O histórico usa `$XDG_DATA_HOME/sitelab/history.sqlite3`, com padrão em `~/.local/share/sitelab/`. Use **Histórico** para excluir registros. O MVP é uma aplicação local de usuário único. Veja [Contribuição](CONTRIBUTING.md) e [Licença MIT](LICENSE).
+O histórico usa `$XDG_DATA_HOME/sitelab/history.sqlite3`, com padrão em `~/.local/share/sitelab/`. Use **Histórico** para excluir registros. O SiteLab é uma aplicação local de usuário único. Veja [Contribuição](CONTRIBUTING.md) e [Licença MIT](LICENSE).
 
 ## Demonstração
 
@@ -70,4 +83,12 @@ As imagens mostram a interface real com a página fictícia `atelier.example`.
 
 ![Bancada SiteLab com uma inspeção fictícia, dados HTTP e descobertas filtráveis](docs/screenshots/sitelab-1440x900.png)
 
-O [relatório de validação](docs/validacao.md) registra os testes, o tamanho do build e a medição local de memória. Para recriar o ZIP de fontes, execute `uv run --locked python scripts/package.py`.
+O [relatório de validação](docs/validacao-v2.md) registra os testes, o tamanho do build e a medição local de memória. Para recriar o ZIP de fontes, execute `uv run --locked python scripts/package.py`.
+
+## Desenvolvimento da V2
+
+O pacote atual usa `0.2.0.dev0` no Python e `0.2.0-dev.0` no npm e na interface. Em **Clientes**, abra um negócio para consultar projetos vinculados e as respectivas auditorias. O arquivamento retira o cliente da lista padrão. A exclusão exige confirmação e desvincula os projetos, preservando suas sessões. Em **Relatórios**, salve e carregue um rascunho por auditoria e finalidade.
+
+Para reproduzir o [benchmark do crawler](docs/benchmarks-v2.md), use `uv run --locked python scripts/measure_crawl.py`. Para criar o ZIP local por lista de inclusão, use `uv run --locked python scripts/package.py`.
+
+O botão **Exportar projeto** baixa um snapshot JSON do projeto, sessões com evidências, plano e relatórios salvos. Em **Relatórios**, **Arquivar versão** guarda o documento gerado enquanto o rascunho continua editável. No plano, o checklist acompanha o trabalho manual. A verificação técnica continua exigindo uma sessão posterior com evidência compatível.

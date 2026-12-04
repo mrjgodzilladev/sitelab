@@ -38,14 +38,17 @@ async def request(
     parts = urlsplit(url)
     secure = parts.scheme == "https"
     port = parts.port or (443 if secure else 80)
-    family, address = await resolver(parts.hostname, port)
+    host = parts.hostname
+    if host is None:
+        raise DestinationError("O destino não possui hostname.")
+    family, address = await resolver(host, port)
     reader, writer = await connect(
         address,
         port,
         family=family,
         flags=socket.AI_NUMERICHOST,
         ssl=TLS if secure else None,
-        server_hostname=parts.hostname if secure else None,
+        server_hostname=host if secure else None,
     )
     try:
         conn = h11.Connection(h11.CLIENT, max_incomplete_event_size=32768)
@@ -126,10 +129,10 @@ async def request(
 
 
 async def fetch(
-    url: str, transport=request, allowed_origin: str | None = None
+    url: str, transport=request, allowed_origin: str | None = None, permit=None
 ) -> Document:
     start = time.monotonic()
-    redirects = []
+    redirects: list[tuple[int, str]] = []
     async with asyncio.timeout(15):
         current = normalize(url)
         for _ in range(6):
@@ -143,7 +146,12 @@ async def fetch(
                 and urlsplit(current).scheme != urlsplit(allowed_origin).scheme
             ):
                 raise DestinationError("Redirecionamento fora da origem permitida.")
-            document = await transport(current)
+            if permit is not None and not permit(current):
+                raise DestinationError("Destino fora do escopo ou da política robots.")
+            try:
+                document = await transport(current)
+            except (h11.ProtocolError, zlib.error):
+                raise DestinationError("Resposta HTTP inválida.") from None
             location = document.header("location")
             if document.status not in REDIRECTS or not location:
                 document.elapsed_ms = round((time.monotonic() - start) * 1000, 1)
