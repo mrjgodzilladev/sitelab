@@ -8,10 +8,11 @@ import secrets
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -24,6 +25,7 @@ from .lighthouse import import_report
 from .reports import compare, report
 from .security import normalize
 from .storage import Storage
+from .studio_api import register
 
 ROOT = Path(__file__).resolve().parents[2]
 CSP = "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
@@ -36,6 +38,19 @@ class AuditInput(BaseModel):
     demo: bool = False
     improved: bool = False
     verify_links: bool = False
+
+
+ReportMode = Literal["dev", "cliente", "evolucao"]
+
+
+class ReportDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    identity: str = Field(default="", max_length=120)
+    notes: str = Field(default="", max_length=1000)
+    sections: list[Literal["findings", "coverage", "metrics"]] = Field(max_length=3)
+    format: Literal["json", "md", "html"] = "html"
+    before: str | None = Field(default=None, max_length=40)
 
 
 async def bounded_json(request, limit):
@@ -149,11 +164,20 @@ def create_app(path=None, port=8765, transport=http_request):
 
     def comparison(before, after):
         a, b = get(before, True), get(after, True)
-        if a["website"] != b["website"] or a["demo"] != b["demo"] or before == after:
+        if (
+            a["website"] != b["website"]
+            or a["demo"] != b["demo"]
+            or before == after
+            or a["project_id"] != b["project_id"]
+        ):
             raise HTTPException(400, "Selecione duas auditorias do mesmo website.")
         if a["url"] != b["url"]:
             raise HTTPException(400, "Selecione duas auditorias da mesma página.")
-        if a["result"]["metadata"]["final_url"] != b["result"]["metadata"]["final_url"]:
+        if (
+            not a["project_id"]
+            and a["result"]["metadata"]["final_url"]
+            != b["result"]["metadata"]["final_url"]
+        ):
             raise HTTPException(
                 400,
                 "Os endereços finais diferem e não permitem comparar as verificações.",
@@ -170,13 +194,15 @@ def create_app(path=None, port=8765, transport=http_request):
             )
         return outcome
 
+    register(app, engine, bounded_json)
+
     @app.get("/api/session")
     async def session():
         return {"token": token}
 
     @app.get("/api/audits")
-    async def list_audits():
-        return engine().storage.list()
+    async def list_audits(offset: int = Query(default=0, ge=0, le=100_000)):
+        return engine().storage.list(offset=offset)
 
     @app.post("/api/audits", status_code=202)
     async def start(req: Request):
@@ -235,7 +261,9 @@ def create_app(path=None, port=8765, transport=http_request):
         data = await bounded_json(req, 5_000_000)
         audit = get(audit_id, True)
         try:
-            if audit["result"]["metadata"].get("has_query"):
+            if not audit["result"]["metadata"].get("status") or audit["result"][
+                "metadata"
+            ].get("has_query"):
                 raise ValueError(
                     "Importação vinculada somente a auditorias sem parâmetros de consulta."
                 )
@@ -244,12 +272,97 @@ def create_app(path=None, port=8765, transport=http_request):
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
-        engine().storage.update(audit_id, audit["status"], audit["result"])
+        store = engine().storage
+        if audit["project_id"] is None:
+            store.update(audit_id, audit["status"], audit["result"])
+        elif not store.save_project_result(audit_id, audit["status"], audit["result"]):
+            raise HTTPException(409, "O resultado excedeu o orçamento de armazenamento.")
         return get(audit_id)
 
     @app.get("/api/comparison")
     async def compare_audits(before: str, after: str):
         return comparison(before, after)
+
+    @app.get("/api/audits/{audit_id}/report-draft")
+    async def get_report_draft(audit_id: str, mode: ReportMode):
+        get(audit_id, True)
+        return engine().storage.report_draft(audit_id, mode)
+
+    @app.put("/api/audits/{audit_id}/report-draft")
+    async def save_report_draft(audit_id: str, mode: ReportMode, req: Request):
+        try:
+            draft = ReportDraft.model_validate(await bounded_json(req, 8192))
+        except ValidationError:
+            raise HTTPException(400, "Configuração de relatório inválida.") from None
+        get(audit_id, True)
+        if draft.before:
+            comparison(draft.before, audit_id)
+        engine().storage.save_report_draft(audit_id, mode, draft.model_dump_json())
+        return draft
+
+    @app.get("/api/audits/{audit_id}/report-versions")
+    async def report_versions(
+        audit_id: str, offset: int = Query(default=0, ge=0, le=100)
+    ):
+        get(audit_id)
+        return engine().storage.list_report_versions(audit_id, offset)
+
+    @app.post("/api/audits/{audit_id}/report-versions", status_code=201)
+    async def archive_report(audit_id: str, mode: ReportMode, req: Request):
+        try:
+            draft = ReportDraft.model_validate(await bounded_json(req, 8192))
+        except ValidationError:
+            raise HTTPException(400, "Configuração de relatório inválida.") from None
+        content, _ = render_report(
+            audit_id,
+            mode,
+            draft.format,
+            draft.before,
+            draft.identity,
+            draft.notes,
+            draft.sections,
+        )
+        try:
+            version_id = engine().storage.archive_report(
+                audit_id, mode, draft.format, draft.identity, content.encode("utf-8")
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return {"id": version_id}
+
+    @app.get("/api/audits/{audit_id}/report-versions/{version_id}")
+    async def download_report_version(audit_id: str, version_id: str):
+        row = engine().storage.report_version(audit_id, version_id)
+        if not row:
+            raise HTTPException(404, "Versão de relatório não encontrada.")
+        mime = {"json": "application/json", "md": "text/markdown", "html": "text/html"}
+        return Response(
+            row["content"],
+            media_type=mime[row["format"]],
+            headers={
+                "Content-Disposition": f'attachment; filename="sitelab-{row["mode"]}-{version_id}.{row["format"]}"'
+            },
+        )
+
+    @app.delete("/api/audits/{audit_id}/report-versions/{version_id}", status_code=204)
+    async def delete_report_version(audit_id: str, version_id: str):
+        if not engine().storage.delete_report_version(audit_id, version_id):
+            raise HTTPException(404, "Versão de relatório não encontrada.")
+
+    def render_report(audit_id, mode, format_, before, identity, notes, sections):
+        if mode == "evolucao" and not before:
+            raise HTTPException(
+                400, "Selecione a sessão anterior para o relatório de evolução."
+            )
+        return report(
+            get(audit_id, True),
+            mode,
+            format_,
+            comparison(before, audit_id) if before else None,
+            identity=identity,
+            notes=notes,
+            sections_selected=sections,
+        )
 
     @app.get("/api/audits/{audit_id}/report")
     async def export(
@@ -257,14 +370,24 @@ def create_app(path=None, port=8765, transport=http_request):
         mode: str = "dev",
         format: str = "html",
         before: str | None = None,
+        identity: str = Query(default="", max_length=120),
+        notes: str = Query(default="", max_length=1000),
+        sections: str = Query(default="findings,coverage,metrics", max_length=80),
     ):
-        if mode not in {"dev", "cliente"} or format not in {"json", "md", "html"}:
+        if mode not in {"dev", "cliente", "evolucao"} or format not in {
+            "json",
+            "md",
+            "html",
+        }:
             raise HTTPException(400, "Formato ou modo inválido.")
-        content, mime = report(
-            get(audit_id, True),
+        content, mime = render_report(
+            audit_id,
             mode,
             format,
-            comparison(before, audit_id) if before else None,
+            before,
+            identity,
+            notes,
+            sections.split(",") if sections else [],
         )
         return Response(
             content,

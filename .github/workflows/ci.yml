@@ -3,26 +3,43 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
-  check:
+  backend:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@3259c6206f993105e3a61b142c2d97bf4b9ef83d # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: uv sync --locked
+      - run: uv run --locked ruff check .
+      - run: uv run --locked mypy
+      - run: uv run --locked pytest
+      - run: uv export --locked --no-dev --no-hashes --no-emit-project -o /tmp/sitelab-requirements.txt
+      - run: uv run --locked pip-audit --disable-pip --no-deps -r /tmp/sitelab-requirements.txt
+  frontend:
+    # Keep Chromium's user-namespace sandbox available on the E2E runner.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         node: [24, 26]
     steps:
-      - uses: actions/checkout@v5
-      - uses: astral-sh/setup-uv@v7
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@3259c6206f993105e3a61b142c2d97bf4b9ef83d # v7.1.0
         with:
           python-version: '3.13'
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: uv sync --locked
-      - run: uv run --locked ruff check .
-      - run: uv run --locked pytest
-      - run: uv export --locked --no-dev --no-hashes --no-emit-project -o /tmp/sitelab-requirements.txt
-      - run: uv run --locked pip-audit --disable-pip --no-deps -r /tmp/sitelab-requirements.txt
+      - run: uv sync --locked --no-dev
       - run: npm --prefix frontend ci
       - run: npm --prefix frontend run check
       - run: npm --prefix frontend test
@@ -30,4 +47,26 @@ jobs:
       - run: npm --prefix frontend audit --audit-level=high
       - run: npx playwright install --with-deps chromium
         working-directory: frontend
-      - run: npm --prefix frontend run e2e
+      - id: e2e
+        run: |
+          mkdir -p "$RUNNER_TEMP/sitelab-e2e"
+          {
+            node --version
+            npm --version
+            .venv/bin/python --version
+            frontend/node_modules/.bin/playwright --version
+            uname -sr
+            sysctl kernel.unprivileged_userns_clone kernel.apparmor_restrict_unprivileged_userns || true
+          } > "$RUNNER_TEMP/sitelab-e2e/runtime.txt" 2>&1
+          npm --prefix frontend run e2e
+        env:
+          E2E_SCREENSHOTS: '1'
+      - if: failure() && steps.e2e.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-node-${{ matrix.node }}
+          path: |
+            ${{ runner.temp }}/sitelab-e2e/runtime.txt
+            frontend/test-results/**/test-failed-*.png
+            frontend/test-results/**/error-context.md
+          retention-days: 7

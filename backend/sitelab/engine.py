@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 from .analyzers import APPROVED, ISSUE, REVIEW, UNCHECKED
+from .crawler import crawl
 from .demo import URL, sample
 from .fetcher import fetch, request
 from .security import normalize
@@ -88,14 +89,17 @@ class Engine:
     def start(self, audit, url, links, improved):
         self.active_id = audit["id"]
         self.task = asyncio.create_task(
-            self.run(audit["id"], url, audit["demo"], links, improved)
+            self.run(audit["id"], url, audit["demo"], links, improved, audit["scope"])
         )
 
-    async def run(self, audit_id, url, demo, links, improved):
+    async def run(self, audit_id, url, demo, links, improved, scope):
         try:
             self.storage.update(audit_id, ACTIVE[1])
             target = normalize(url)
             self.storage.update(audit_id, ACTIVE[2])
+            if scope:
+                await self.run_project(audit_id, scope)
+                return
             doc = (
                 await sample(URL, improved)
                 if demo
@@ -138,12 +142,65 @@ class Engine:
                 "Falha inesperada no processamento da auditoria."
             )
 
+    async def run_project(self, audit_id, scope):
+        def progress(pages, queued):
+            self.storage.progress(audit_id, pages=pages, queued=queued)
+
+        async def inspect(doc):
+            self.storage.update(audit_id, ACTIVE[3])
+            result = await parse(doc)
+            self.storage.update(audit_id, ACTIVE[2])
+            return result
+
+        progress(0, 1)
+        pages, limits, duplicates = await crawl(
+            scope, self.transport, inspect, progress
+        )
+        progress(len(pages), 0)
+        self.storage.update(audit_id, ACTIVE[4])
+        root = pages[0]["result"] if pages else None
+        result = {
+            "metadata": root["metadata"]
+            if root
+            else {
+                "final_url": scope["url"],
+                "status": None,
+                "content_type": "",
+                "wire_bytes": None,
+                "body_bytes": None,
+                "elapsed_ms": None,
+                "redirects": [],
+            },
+            "findings": root["findings"] if root else [],
+            "resources": root["resources"] if root else [],
+            "pages": pages,
+            "limits": limits,
+            "duplicate_groups": duplicates,
+            "configuration": {
+                "static_version": 2,
+                "scope": scope["url"],
+                "max_pages": scope["max_pages"],
+                "max_depth": scope["max_depth"],
+            },
+        }
+        # Keep serialization, API responses and history bounded even with dense pages.
+        while len(json.dumps(result, ensure_ascii=False).encode()) > 4 * 1024**2:
+            result["pages"].pop()
+            if "Orçamento de armazenamento da sessão atingido" not in limits:
+                limits.append("Orçamento de armazenamento da sessão atingido")
+        if not self.storage.save_project_result(
+            audit_id, "Concluído parcialmente" if limits else "Concluído", result
+        ):
+            self.storage.update(
+                audit_id, "Falhou", error="O resultado excedeu o orçamento de armazenamento."
+            )
+
     def busy(self):
         return self.task is not None and not self.task.done()
 
     async def cancel(self):
-        if self.busy():
-            task = self.task
+        task = self.task
+        if task is not None and not task.done():
             audit_id = self.active_id
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)

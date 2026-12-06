@@ -18,6 +18,6 @@ describe('apresentação de auditorias', () => {
     expect(metricText({value:0,unit:'ms'})).toBe('0 ms')
   })
   it('ordena as etapas reais de progresso', () => {
-    expect(active).toEqual(['Aguardando','Validando destino','Coletando dados','Analisando'])
+    expect(active).toEqual(['Aguardando','Validando destino','Coletando dados','Analisando','Finalizando'])
   })
 })
