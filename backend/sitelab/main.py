@@ -272,7 +272,11 @@ def create_app(path=None, port=8765, transport=http_request):
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
-        engine().storage.update(audit_id, audit["status"], audit["result"])
+        store = engine().storage
+        if audit["project_id"] is None:
+            store.update(audit_id, audit["status"], audit["result"])
+        elif not store.save_project_result(audit_id, audit["status"], audit["result"]):
+            raise HTTPException(409, "O resultado excedeu o orçamento de armazenamento.")
         return get(audit_id)
 
     @app.get("/api/comparison")

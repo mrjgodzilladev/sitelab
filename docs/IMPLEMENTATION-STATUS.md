@@ -1,12 +1,21 @@
-# SiteLab V2 · Estado atual
+# SiteLab V3 · Checkpoint
 
-A linha continua em desenvolvimento. Branch `feature/sitelab-v2`, com alterações no working tree e baseline V1 em `352202de1b0ab258d903ad458ad70da377b1698d`. Versões `0.2.0.dev0` no Python e `0.2.0-dev.0` no npm. O schema 5 acrescenta versões imutáveis de relatórios. Histórico de desenvolvimento em [validação](validacao-v2.md) e [baseline V1](baseline-v1.md).
+Branch `feature/sitelab-v3` sobre `ee2fe352d1762d255a53a9c8098d50363644e042`. Candidata Python `0.3.0.dev0` e npm `0.3.0-dev.0`. A baseline real já tem schema SQLite 5, preservado nesta revisão.
+
+| Onda | Estado |
+| --- | --- |
+| CI | Causa confirmada nos dois logs. Workflow corrigido em código. Confirmação hospedada após push do mantenedor. |
+| Rede | Política estática preservada e reforçada. Prova local DNS/TCP/TLS aprovada. Browser Lab e Lighthouse executável bloqueados. |
+| Confiabilidade | Comparação de metodologia, deduplicação de destino já coletado, redução de credenciais nas URLs e regressões. O catálogo continua com cobertura estática limitada. |
+| Fluxo funcional | Fluxo principal preservado. Evidência com procedência na inspeção avulsa e seletor de relatório JSON com omissão de achados quando desmarcado. |
+| Persistência | Schema 5, orçamento lógico configurável conferido na gravação, contagem de arquivos auxiliares e limite de páginas do SQLite. |
+| Validação | Consulte o relatório de auditoria e o comparativo. Acessibilidade assistiva e confirmação da CI hospedada permanecem pendentes. |
 
 ## Matriz dos módulos
 
 | Módulo | Estado | Contrato verificado e limite restante |
 | --- | --- | --- |
-| SiteLab Workspace | Completo no contrato local | Criação, escopo, arquivo JSON de projeto que inclui sessões com resultados completos, tarefas, rascunhos e versões. Teste verificou 103 sessões em três páginas e separação entre projetos. A busca informa que opera sobre lotes carregados. |
+| SiteLab Workspace | Completo no contrato local | Criação, escopo, arquivo JSON de projeto que inclui sessões com resultados completos, tarefas, rascunhos e versões. Teste verificou 103 sessões em três páginas e separação entre projetos. A busca opera sobre lotes carregados. |
 | Website Explorer | Parcial | Tabela, mapa, filtros e paginação sobre páginas da sessão. A UI separa páginas com evidência de páginas registradas e lista motivos de cobertura parcial. Robots fora do subconjunto suportado interrompe coleta conservadoramente. |
 | Audit Engine 2.0 | Parcial | Regras estáticas, versão, procedência e qualificação de evidência. O catálogo e os limites metodológicos continuam em revisão. |
 | Evidence Inspector | Parcial | Contexto estrutural reconstruído para elementos sinalizados, sem valores de atributos e sem HTML executável. Metadados e observações antigas ainda podem exigir revisão antes de compartilhar. |
@@ -20,15 +29,9 @@ A linha continua em desenvolvimento. Branch `feature/sitelab-v2`, com alteraçõ
 | Client Workspace | Completo no contrato local | Cadastro, edição, arquivo, histórico, separação dos vínculos, exclusão controlada e persistência exercitados. |
 | Audit Sessions | Parcial | Recuperação, teto de 250 sessões, repetição de 25/100 páginas, cancelamento de transporte e término do parser comprovados. Falta ensaio prolongado com páginas maiores e saturação por volume. |
 
-## Critérios pendentes
+## Continuação
 
-- A coleta HTTP passou por DNS, conexão, TLS, Host, SNI e revalidação no redirecionamento dentro de namespace Linux privado. Componentes ainda cobrem certificado incompatível, descompressão e cancelamento. Consulte [segurança](../SECURITY.md).
-- As séries repetidas mantiveram o teto de 100. O benchmark usa transporte determinístico, sem extrapolação para 500 ou para rede externa. Consulte [benchmark](benchmarks-v2.md).
-- O workflow usa SHAs verificados. A validação no runner hospedado continua pendente. O aviso do TestClient corresponde ao fallback da Starlette para `httpx`.
-- Futuros, após os critérios aplicáveis: avaliação de agendamento local, navegador renderizado externo, execução local do Lighthouse e capacidade acima de 100 páginas. Nenhum desses recursos é requisito para reaproveitar os resultados estáticos.
-
-## Congelamento para a primeira entrega
-
-Expansão funcional congelada. A proporção permanece em cinco contratos locais completos, sete parciais e um bloqueado. A classificação das lacunas e o backlog posterior estão no [parecer de publicação](release-readiness.md). A fixação por SHAs substituiu as tags no workflow. A CI hospedada depende de autorização para push. A verificação local cobre também a ausência de execução renderizada pela API. Não houve mudança de schema ou de lockfile no congelamento.
-
-A série prolongada concluiu 10 auditorias de 25 páginas e 5 de 100, com recuperação após os cancelamentos intercalados. O pico do motor foi 63.340 KiB RSS na série total. Nenhum processo filho ficou ativo entre sessões. A validação final somou 64 Pytest, 3 Vitest e 6 Playwright, com auditorias de dependências repetidas. O ZIP foi reconstruído localmente e as instalações pelos lockfiles e o build foram reproduzidos a partir da extração limpa. A versão segue de desenvolvimento até decisão de publicação e validação da CI hospedada.
+- Confirmar o runner hospedado e os dois runtimes após o push autorizado do mantenedor. Consulte a [CI](CI-V3.md).
+- Verificar com leitor de tela e revisar manualmente o contraste mobile escuro que o axe-core marcou como inconclusivo. Preservar os testes de teclado, foco e reflow.
+- Demonstrar contenção de rede, arquivos e recursos antes de habilitar execução renderizada. Consulte a [política de rede](NETWORK-SECURITY.md).
+- Investigar os achados SL-04 a SL-08 quando houver catálogo original ou evidências vinculadas a esses IDs. O repositório identifica SL-01 a SL-03.

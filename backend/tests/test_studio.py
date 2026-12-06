@@ -622,3 +622,127 @@ def test_project_result_byte_budget_rejects_new_work(tmp_path):
         assert [entry["id"] for entry in client.get(base, headers=headers).json()] == [
             audit["id"]
         ]
+
+
+def test_project_result_commit_enforces_remaining_budget(tmp_path, monkeypatch):
+    from sitelab.projects import ProjectInput
+
+    monkeypatch.setenv("SITELAB_PROJECT_RESULT_BUDGET_BYTES", "39")
+    store = Storage(tmp_path / "commit-budget.sqlite3")
+    try:
+        project = store.projects.save(ProjectInput(name="Acervo", url=SITE))
+        first = store.create(SITE + "/", SITE, False, project)
+        second = store.create(SITE + "/", SITE, False, project)
+        result = {"title": "Página"}
+        assert store.save_project_result(first["id"], "Concluído", result)
+        assert store.within_budget()
+        assert not store.save_project_result(second["id"], "Concluído", result)
+        assert store.get(first["id"])["result"] == result
+        assert store.get(second["id"])["result"] is None
+        assert not store.save_project_result(first["id"], "Concluído", {"large": "A" * 40})
+        assert store.get(first["id"])["result"] == result
+    finally:
+        store.db.close()
+
+
+def test_method_change_cannot_be_reported_as_fix():
+    html = '<html><title>Fixture</title><main><img src="/a"></main></html>'
+    after_html = html.replace('src="/a"', 'src="/a" alt="A"')
+    before = analyze(document(SITE + "/", html)) | {"configuration": {"static_version": 1}}
+    after = analyze(document(SITE + "/", after_html)) | {"configuration": {"static_version": 2}}
+    result = compare({"result": before}, {"result": after})
+    assert not result["resolved"]
+    assert any(
+        finding["comparison_reason"] == "Metodologia estática mudou."
+        for finding in result["missing"]
+    )
+
+
+def test_canonical_evidence_drops_credentials_and_query():
+    import json
+
+    result = analyze(document(SITE + "/", """
+        <html><main><link rel="canonical"
+        href="https://user:private-secret@atelier.example/portfolio?token=private-token">
+        </main></html>
+    """))
+    assert result["metadata"]["canonical"] == SITE + "/portfolio"
+    assert "private-secret" not in json.dumps(result)
+    assert "private-token" not in json.dumps(result)
+
+
+def test_crawler_does_not_fetch_already_collected_redirect_target(monkeypatch):
+    import asyncio
+
+    from sitelab import crawler
+
+    calls = []
+    real_sleep = asyncio.sleep
+
+    async def no_wait(_delay):
+        await real_sleep(0)
+
+    async def transport(url):
+        calls.append(url)
+        if url.endswith("/robots.txt"):
+            return Document(url, 404, [], b"", 0)
+        if url.endswith("/alias"):
+            return Document(url, 302, [("location", "/final")], b"", 0)
+        html = (
+            '<a href="/alias">Alias</a><a href="/final">Final</a>'
+            if url == SITE + "/"
+            else "<title>Final</title>"
+        )
+        return document(url, html)
+
+    async def parse(doc):
+        return analyze(doc)
+
+    monkeypatch.setattr(crawler.asyncio, "sleep", no_wait)
+    pages, limits, _ = asyncio.run(crawler.crawl(
+        {"url": SITE + "/", "max_pages": 3, "max_depth": 1},
+        transport, parse, lambda *_: None,
+    ))
+    assert not limits
+    assert calls.count(SITE + "/final") == 1
+    assert [page["url"] for page in pages] == [SITE + "/", SITE + "/alias"]
+    assert all(link["http_status"] == 200 for link in pages[0]["result"]["resources"])
+
+
+@pytest.mark.parametrize("mode", ["dev", "cliente", "evolucao"])
+def test_json_report_excludes_deselected_finding_evidence(mode):
+    import json
+
+    from sitelab.reports import CHANGE_LABELS, report
+
+    secret = "fixture-evidence-to-omit"
+    result = {
+        "metadata": {"final_url": SITE},
+        "findings": [{"state": "Problema observado", "evidence": secret}],
+        "element_checks": [{"evidence": secret}],
+    }
+    audit = {"url": SITE, "result": result}
+    comparison = {key: [] for key in CHANGE_LABELS}
+    comparison["missing"] = [{"evidence": secret}]
+    comparison["metrics"] = [{"value": 123}]
+    content, _ = report(audit, mode, "json", comparison, sections_selected=["coverage"])
+    assert secret not in content
+    assert json.loads(content)["comparison"]["metrics"] == []
+
+
+def test_database_budget_counts_auxiliary_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("SITELAB_DATABASE_BUDGET_BYTES", str(1024**2))
+    path = tmp_path / "physical.sqlite3"
+    store = Storage(path)
+    try:
+        page_size = store.db.execute("PRAGMA page_size").fetchone()[0]
+        page_cap = store.db.execute("PRAGMA max_page_count").fetchone()[0]
+        assert page_cap * page_size == 1024**2
+        assert store.within_budget()
+        auxiliary = tmp_path / "physical.sqlite3-wal"
+        auxiliary.write_bytes(b"\0" * 1024**2)
+        assert store.database_footprint() == path.stat().st_size + 1024**2
+        assert not store.within_budget()
+        auxiliary.unlink()
+    finally:
+        store.db.close()

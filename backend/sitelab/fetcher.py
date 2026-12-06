@@ -35,6 +35,7 @@ class Document:
 async def request(
     url: str, resolver=resolve, connect=asyncio.open_connection
 ) -> Document:
+    url = normalize(url)
     parts = urlsplit(url)
     secure = parts.scheme == "https"
     port = parts.port or (443 if secure else 80)
@@ -63,7 +64,7 @@ async def request(
                     headers=[
                         ("host", parts.netloc),
                         ("connection", "close"),
-                        ("user-agent", "SiteLab/0.1"),
+                        ("user-agent", "SiteLab"),
                         ("accept-encoding", "gzip"),
                         ("accept", "text/html, application/xhtml+xml, */*;q=0.1"),
                     ],
@@ -97,8 +98,12 @@ async def request(
                     (k.decode("ascii"), v.decode("latin-1")) for k, v in event.headers
                 ]
                 if status in REDIRECTS:
+                    if sum(key == "location" for key, _ in headers) > 1:
+                        raise DestinationError("Redirecionamento HTTP ambíguo.")
                     break
-                encoding = dict(headers).get("content-encoding", "identity").lower()
+                encoding = ", ".join(
+                    value for key, value in headers if key == "content-encoding"
+                ).lower() or "identity"
                 if encoding == "gzip":
                     decoder = zlib.decompressobj(31)
                 elif encoding != "identity":

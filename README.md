@@ -72,6 +72,8 @@ Os testes E2E usam uma API local separada em 127.0.0.1:8766, armazenamento tempo
 
 O histórico usa `$XDG_DATA_HOME/sitelab/history.sqlite3`, com padrão em `~/.local/share/sitelab/`. Use **Histórico** para excluir registros. O SiteLab é uma aplicação local de usuário único. Veja [Contribuição](CONTRIBUTING.md) e [Licença MIT](LICENSE).
 
+Os orçamentos da V3 são configuráveis por `SITELAB_PROJECT_RESULT_BUDGET_BYTES` (100 MiB por padrão para o conjunto de resultados de projetos) e `SITELAB_DATABASE_BUDGET_BYTES` (256 MiB para o SQLite). Veja os limites, os testes e a recuperação no [relatório da V3](docs/AUDIT-V3.md).
+
 ## Demonstração
 
 As imagens mostram a interface real com a página fictícia `atelier.example`.
@@ -87,7 +89,7 @@ O [relatório de validação](docs/validacao-v2.md) registra os testes, o tamanh
 
 ## Desenvolvimento da V2
 
-O pacote atual usa `0.2.0.dev0` no Python e `0.2.0-dev.0` no npm e na interface. Em **Clientes**, abra um negócio para consultar projetos vinculados e as respectivas auditorias. O arquivamento retira o cliente da lista padrão. A exclusão exige confirmação e desvincula os projetos, preservando suas sessões. Em **Relatórios**, salve e carregue um rascunho por auditoria e finalidade.
+O pacote atual usa `0.3.0.dev0` no Python e `0.3.0-dev.0` no npm e na interface. Em **Clientes**, abra um negócio para consultar projetos vinculados e as respectivas auditorias. O arquivamento retira o cliente da lista padrão. A exclusão exige confirmação e desvincula os projetos, preservando suas sessões. Em **Relatórios**, salve e carregue um rascunho por auditoria e finalidade.
 
 Para reproduzir o [benchmark do crawler](docs/benchmarks-v2.md), use `uv run --locked python scripts/measure_crawl.py`. Para criar o ZIP local por lista de inclusão, use `uv run --locked python scripts/package.py`.
 

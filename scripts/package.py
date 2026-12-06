@@ -47,7 +47,7 @@ def main():
                 part.startswith(".") for part in path.relative_to(ROOT / folder).parts
             )
         )
-    output = ROOT / "sitelab-v0.2.0-dev.0.zip"
+    output = ROOT / "sitelab-v0.3.0-dev.0.zip"
     with NamedTemporaryFile(
         dir=ROOT, prefix=".sitelab-package-", suffix=".zip", delete=False
     ) as temporary:

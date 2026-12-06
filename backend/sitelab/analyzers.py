@@ -43,8 +43,15 @@ class Finding:
 
 
 def display_url(url):
-    """Remove queries and fragments from collected evidence."""
-    return url.split("?", 1)[0].split("#", 1)[0]
+    """Remove queries, fragments and URL userinfo from collected evidence."""
+    text = url.split("?", 1)[0].split("#", 1)[0]
+    try:
+        parts = urlsplit(text)
+    except ValueError:
+        return "[URL inválida]"
+    if "@" in parts.netloc:
+        return parts._replace(netloc=parts.netloc.rsplit("@", 1)[1]).geturl()
+    return text
 
 
 def evidence_kind(state: str) -> str:

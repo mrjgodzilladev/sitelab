@@ -322,7 +322,7 @@ function badge(status: string) {
           <component :is="item.icon" :size="17" aria-hidden="true"/>{{ item.name }}
         </button>
       </nav>
-      <div class="sidebar-foot"><span class="local-dot"></span> Sessão local <small>v0.2.0-dev.0</small></div>
+      <div class="sidebar-foot"><span class="local-dot"></span> Sessão local <small>v0.3.0-dev.0</small></div>
     </aside>
     <main id="conteudo" class="content" tabindex="-1">
       <header class="topbar"><span><FlaskConical :size="16"/> Bancada <ChevronRight :size="13"/> {{ view }}</span><span class="local"><span class="local-dot"></span> Dados no dispositivo</span></header>
@@ -371,7 +371,12 @@ function badge(status: string) {
               <p v-if="!visibleFindings.length" class="empty">Nenhuma descoberta corresponde aos filtros.</p>
               <details v-for="finding in visibleFindings" :key="finding.rule+finding.category+finding.resource" class="finding">
                 <summary><span><strong>{{ finding.title }}</strong><small>{{ finding.category }} · {{ finding.rule }}</small></span><span class="badge" :class="badge(finding.state)">{{ finding.state }}</span></summary>
-                <div class="evidence"><p>{{ finding.client }}</p><dl><dt>Evidência em {{ finding.resource }}</dt><dd><code>{{ finding.evidence }}</code></dd><dt>Recomendação</dt><dd>{{ finding.recommendation }}</dd><dt>Limitação</dt><dd>{{ finding.limitation }}</dd></dl></div>
+                <div class="evidence"><p>{{ finding.client }}</p><dl>
+                  <template v-if="finding.source"><dt>Origem da evidência</dt><dd>{{ finding.source }} · regra v{{ finding.version ?? 1 }}<template v-if="finding.confidence"> · confiança {{ finding.confidence }}</template></dd></template>
+                  <template v-if="finding.url"><dt>URL observada</dt><dd>{{ finding.url }}</dd></template>
+                  <dt>{{ finding.evidence_kind ?? 'Evidência' }} · {{ finding.resource }}</dt><dd><code>{{ finding.evidence }}</code></dd>
+                  <template v-if="finding.excerpt"><dt>Estrutura do elemento</dt><dd><code>{{ finding.excerpt }}</code></dd></template>
+                  <dt>Recomendação</dt><dd>{{ finding.recommendation }}</dd><dt>Limitação</dt><dd>{{ finding.limitation }}</dd></dl></div>
               </details>
               <details class="subsection"><summary>Recursos e links · {{ selected.result.resources.length }}</summary>
                 <ul class="resources"><li v-for="item in selected.result.resources" :key="item.kind+item.url">{{ item.kind }} · {{ item.same_origin ? 'Mesma origem' : 'Outra origem' }} · {{ item.url }} <span class="badge" :class="badge(item.state)">{{ item.state }} {{ item.http_status }}</span></li></ul>

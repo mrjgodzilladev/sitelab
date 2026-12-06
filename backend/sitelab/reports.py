@@ -12,8 +12,8 @@ def compare(before, after):
 
     changes = evolution(a, b)
     la, lb = a.get("lighthouse", {}), b.get("lighthouse", {})
-    keys = ("version", "conditions", "environment", "final_url")
-    changes["configuration"] += [
+    keys = ("version", "conditions", "environment", "requested_url", "final_url")
+    lighthouse_configuration = [
         {"field": key, "before": la.get(key), "after": lb.get(key)}
         for key in keys
         if la.get(key) != lb.get(key)
@@ -23,8 +23,9 @@ def compare(before, after):
         and lb
         and la.get("conditions")
         and la.get("environment")
-        and not changes["configuration"]
+        and not lighthouse_configuration
     )
+    changes["configuration"] += lighthouse_configuration
     ma, mb = la.get("metrics", {}), lb.get("metrics", {})
     for name in sorted(ma.keys() | mb.keys()):
         v0, v1 = ma.get(name), mb.get(name)
@@ -34,7 +35,7 @@ def compare(before, after):
                 "before": v0,
                 "after": v1,
                 "delta": round(v1["value"] - v0["value"], 4)
-                if changes["compatible"] and v0 and v1
+                if changes["compatible"] and v0 and v1 and v0.get("unit") == v1.get("unit")
                 else None,
             }
         )
@@ -121,12 +122,28 @@ def evolution(a, b):
     new, ambiguous_after = observations(b)
     changes: dict[str, list[dict]] = {key: [] for key in CHANGE_LABELS}
     configuration: list[dict] = []
+    method_before = a.get("configuration", {}).get("static_version")
+    method_after = b.get("configuration", {}).get("static_version")
+    method_changed = (
+        method_before is not None
+        and method_after is not None
+        and method_before != method_after
+    )
+    if method_changed:
+        configuration.append(
+            {"field": "static_version", "before": method_before, "after": method_after}
+        )
     changes["missing"].extend(ambiguous_before + ambiguous_after)
     attention = {ISSUE, REVIEW}
     for key in sorted(old.keys() | new.keys()):
         previous, current = old.get(key, []), new.get(key, [])
         candidates = [item for item in previous + current if item["state"] in attention]
         if not candidates:
+            continue
+        if method_changed:
+            changes["missing"].append(
+                {**candidates[-1], "comparison_reason": "Metodologia estática mudou."}
+            )
             continue
         if len(previous) != 1 or len(current) != 1:
             changes["missing"].append(
@@ -231,8 +248,13 @@ def report(
     )
     if format_ == "json":
         visible = dict(result)
+        if comparison:
+            payload["comparison"] = dict(comparison)
         if "findings" not in include:
             visible.pop("findings", None)
+            visible.pop("element_checks", None)
+            if comparison:
+                payload["comparison"].update({key: [] for key in CHANGE_LABELS})
             if "pages" in visible:
                 visible["pages"] = [
                     {
@@ -253,7 +275,7 @@ def report(
         if "metrics" not in include:
             visible.pop("lighthouse", None)
             if comparison:
-                payload["comparison"] = {**comparison, "metrics": []}
+                payload["comparison"]["metrics"] = []
         payload["audit"] = {**audit, "result": visible}
         if mode == "cliente":
             payload["audit"] = {
@@ -271,7 +293,7 @@ def report(
                 for f in findings
                 if "findings" in include
             ]
-            if comparison:
+            if comparison and "findings" in include:
                 payload["comparison"] = {
                     **payload["comparison"],
                     **{
@@ -297,6 +319,12 @@ def report(
             "Resumo",
             f"{sum(f['state'] == ISSUE for f in all_findings)} problemas observados e "
             f"{sum(f['state'] == REVIEW for f in all_findings)} verificações para revisão.",
+        ),
+        (
+            "Metodologia",
+            "Regras versionadas aplicadas à resposta HTTP e ao HTML recebido. "
+            "A cobertura registra páginas observadas e limites atingidos. "
+            "A comparação exige evidência equivalente. Lacunas ficam inconclusivas.",
         ),
     ]
     if mode == "cliente" and "findings" in include:

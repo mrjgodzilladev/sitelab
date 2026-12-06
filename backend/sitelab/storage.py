@@ -2,6 +2,7 @@
 
 from builtins import list as List
 import json
+import os
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +21,16 @@ ACTIVE = (
 
 class Storage:
     def __init__(self, path: Path):
+        self.project_result_budget = int(
+            os.environ.get("SITELAB_PROJECT_RESULT_BUDGET_BYTES", str(100 * 1024**2))
+        )
+        self.database_budget = int(
+            os.environ.get("SITELAB_DATABASE_BUDGET_BYTES", str(256 * 1024**2))
+        )
+        if self.project_result_budget < 1:
+            raise ValueError("O orçamento de resultados deve ser positivo.")
+        if self.database_budget < 1024**2:
+            raise ValueError("O orçamento do SQLite deve ser de pelo menos 1 MiB.")
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         path.touch(mode=0o600, exist_ok=True)
         self.path = path.resolve()
@@ -29,6 +40,8 @@ class Storage:
         if version not in {0, 1, 2, 3, 4, 5}:
             self.db.close()
             raise RuntimeError("Versão do banco incompatível com o SiteLab.")
+        page_size = self.db.execute("PRAGMA page_size").fetchone()[0]
+        self.db.execute(f"PRAGMA max_page_count = {max(1, self.database_budget // page_size)}")
         if version == 0:
             self.db.executescript("""
                 BEGIN IMMEDIATE;
@@ -169,7 +182,35 @@ class Storage:
         count, size = self.db.execute(
             "SELECT count(*), coalesce(sum(length(CAST(result AS BLOB))), 0) FROM audits WHERE project_id IS NOT NULL"
         ).fetchone()
-        return count < 250 and size < 100 * 1024**2
+        return (
+            count < 250
+            and size < self.project_result_budget
+            and self.database_footprint() <= self.database_budget
+        )
+
+    def database_footprint(self):
+        size = 0
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            try:
+                size += self.path.with_name(self.path.name + suffix).stat().st_size
+            except FileNotFoundError:
+                pass
+        return size
+
+    def save_project_result(self, audit_id, status, result):
+        serialized = json.dumps(result, ensure_ascii=False)
+        remaining = self.project_result_budget - len(serialized.encode("utf-8"))
+        with self.db:
+            saved = self.db.execute(
+                """
+                UPDATE audits SET status = ?, result = ?, error = NULL WHERE id = ?
+                AND project_id IS NOT NULL
+                AND (SELECT coalesce(sum(length(CAST(result AS BLOB))), 0)
+                     FROM audits WHERE project_id IS NOT NULL AND id <> ?) <= ?
+                """,
+                (status, serialized, audit_id, audit_id, remaining),
+            )
+            return saved.rowcount == 1
 
     def update(self, audit_id, status, result=None, error=None):
         with self.db:

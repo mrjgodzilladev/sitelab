@@ -356,3 +356,38 @@ def test_validated_dns_ip_is_used_and_writer_closes_on_cancel(monkeypatch):
         assert queries == 1
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        b"HTTP/1.1 302 Found\r\nLocation: /first\r\nLocation: /second\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Encoding: identity\r\n",
+    ],
+)
+def test_rejects_ambiguous_transport_headers(headers):
+    async def check():
+        writer = Writer()
+
+        async def resolver(host, port):
+            return socket.AF_INET, "93.184.216.34"
+
+        async def connect(*args, **kwargs):
+            reader = asyncio.StreamReader()
+            reader.feed_data(headers + b"Content-Length: 0\r\n\r\n")
+            reader.feed_eof()
+            return reader, writer
+
+        with pytest.raises(DestinationError):
+            await request("http://example.com/", resolver, connect)
+        assert writer.closed
+
+    asyncio.run(check())
+
+
+def test_transport_rejects_unsupported_scheme_before_dns():
+    async def unexpected(*args, **kwargs):
+        pytest.fail("Nenhum acesso à rede deve ocorrer.")
+
+    with pytest.raises(DestinationError):
+        asyncio.run(request("ftp://example.com/", unexpected, unexpected))

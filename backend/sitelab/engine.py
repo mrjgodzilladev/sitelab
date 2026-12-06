@@ -188,9 +188,12 @@ class Engine:
             result["pages"].pop()
             if "Orçamento de armazenamento da sessão atingido" not in limits:
                 limits.append("Orçamento de armazenamento da sessão atingido")
-        self.storage.update(
+        if not self.storage.save_project_result(
             audit_id, "Concluído parcialmente" if limits else "Concluído", result
-        )
+        ):
+            self.storage.update(
+                audit_id, "Falhou", error="O resultado excedeu o orçamento de armazenamento."
+            )
 
     def busy(self):
         return self.task is not None and not self.task.done()

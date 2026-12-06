@@ -1,3 +1,11 @@
+# 0.3.0-dev.0 · Audit Reliability
+
+- CI separada por backend e frontend, matriz Node 24/26 independente e diagnósticos de falha do Playwright.
+- Transporte HTTP rejeita cabeçalhos ambíguos. URLs de evidência descartam credenciais embutidas.
+- Crawler reaproveita a observação de um destino já coletado por redirecionamento.
+- Evolução informa incompatibilidade de metodologia estática. Relatórios respeitam a seleção de achados no JSON.
+- SQLite aplica orçamento de resultados no momento da gravação e contabiliza arquivos auxiliares para admissão de sessões.
+
 # Desenvolvimento da V2
 
 ## Congelamento da primeira entrega

@@ -88,6 +88,8 @@ async def crawl(scope, transport, parse, progress):
             limits.add("Orçamento de tempo atingido")
             break
         url, depth, parent = queue.popleft()
+        if url in visited:
+            continue
         page: Page = {
             "url": url,
             "depth": depth,
@@ -104,7 +106,6 @@ async def crawl(scope, transport, parse, progress):
         try:
             async with asyncio.timeout(min(12, max(0, deadline - clock.time()))):
                 doc = await fetch(url, paced, allowed_origin=origin, permit=permitted)
-                visited.add(doc.url)
                 if doc.status in {429, 503} or doc.header("retry-after"):
                     page["error"] = (
                         f"Coleta suspensa pelo servidor (HTTP {doc.status})."
@@ -112,6 +113,7 @@ async def crawl(scope, transport, parse, progress):
                     limits.add("Coleta suspensa pelo servidor")
                     break
                 result = await parse(doc)
+                visited.add(doc.url)
         except (ValueError, OSError, TimeoutError):
             page["error"] = "Coleta ou análise indisponível."
             progress(len(pages), len(queue))
@@ -145,9 +147,10 @@ async def crawl(scope, transport, parse, progress):
             limits.add("Inventário de referências truncado")
 
     statuses = {
-        page["url"]: page["result"]["metadata"]["status"]
+        address: page["result"]["metadata"]["status"]
         for page in pages
         if page["result"]
+        for address in (page["url"], page["result"]["metadata"]["final_url"])
     }
     for page in pages:
         if not page["result"]:
